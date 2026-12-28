@@ -5,7 +5,7 @@ results/linear.csv. Writes:
   results/paired_vs_standard.csv   paired change against `standard`, mean +- SE
   results/matched_frontier.csv     agreement of each target arm minus the sweep's
                                    agreement interpolated at the target's accuracy
-  results/seed_vs_sample.csv       disagreement split into seed-only and sample parts
+  results/seed_vs_sample.csv       seed and cross-half disagreement rates
   results/votes.csv                vote-ensemble identity, calibration, overconfidence
   results/targeting.csv            does the variance reduction land where mask
                                    variance was high? (diff-in-diff vs dropout 0.5)
@@ -82,9 +82,10 @@ def interp_at(acc, y, x):
     """
     if len(acc) == 0:
         return np.nan
-    o = np.argsort(-acc)
+    # Break accuracy ties with the largest agreement before interpolating.
+    o = np.lexsort((-y, -acc))
     acc, y = acc[o], y[o]
-    keep = y >= np.maximum.accumulate(y)  # not beaten by any more accurate point
+    keep = np.r_[True, y[1:] > np.maximum.accumulate(y)[:-1]]
     acc, y = acc[keep][::-1], y[keep][::-1]
     if x > acc[-1]:
         return np.nan
@@ -146,15 +147,15 @@ def frontier_table(df):
 
 def seed_vs_sample(df):
     """Disagreement of the seed-only pair and of the cross-sample pair, and the
-    sample component (their difference), each as a paired change vs standard."""
-    wide = df.pivot_table(
+    gap between the two rates, each as a paired change vs standard."""
+    wide = df.pivot(
         index=["dataset", "arm", "trial"], columns="pair", values="agree"
     ).reset_index()
     wide["dis_seed"] = 1 - wide["seed"]
     wide["dis_sample"] = 1 - wide["sample"]
-    wide["dis_sample_only"] = wide["dis_sample"] - wide["dis_seed"]
+    wide["dis_gap"] = wide["dis_sample"] - wide["dis_seed"]
     wide["pair"] = "both"
-    cols = ["dis_seed", "dis_sample", "dis_sample_only"]
+    cols = ["dis_seed", "dis_sample", "dis_gap"]
     out = paired(wide, by=("dataset", "pair"), metrics=cols).drop(columns="pair")
     levels = wide.groupby(["dataset", "arm"])[cols].mean().reset_index()
     return out.merge(levels, on=["dataset", "arm"])
@@ -181,6 +182,8 @@ def load_preds(ds, n):
     for f in files:
         z = np.load(f)
         idx = test_indices(n, int(f.stem.split("_")[1]))
+        if np.any((y[idx] >= 0) & (y[idx] != z["y"])):
+            raise ValueError(f"Inconsistent held-out labels in {f}")
         y[idx] = z["y"]
         for a in ARMS:
             for tag in ("A", "B"):
@@ -223,7 +226,12 @@ def point_stats(probs, mvar, seen):
     var_s, margin, var_m = [], [], []
     for i in np.flatnonzero(seen):
         z = logit_margin(np.array(probs[i]))
-        var_s.append(z.var(ddof=1) if len(z) > 1 else np.nan)
+        # The float32 mean of a constant clipped margin can differ from
+        # every observation. Its sample variance is still exactly zero.
+        variance = np.nan
+        if len(z) > 1:
+            variance = z.var(ddof=1) if np.ptp(z) else 0.0
+        var_s.append(variance)
         margin.append(abs(z.mean()))
         var_m.append(np.mean(mvar[i]) if mvar[i] else np.nan)
     return np.array(var_s), np.array(margin), np.array(var_m)
@@ -231,66 +239,49 @@ def point_stats(probs, mvar, seen):
 
 def targeting_table(ds, probs, mvar, seen, n_bins=5):
     """M1. Does an arm's reduction in across-model variance (vs standard) land
-    where baseline mask variance was high? Reduction is the log ratio of the two
-    variances per point, so a uniform rescaling of the logits gives a constant
-    and a correlation of zero; only targeted reduction gives a positive one.
-    Reported within bins of baseline |margin| and for dropout and weight decay
-    too, so DCT can be compared with them."""
+    where baseline mask variance was high? Log ratios require two positive
+    variances. Keep the baseline |margin| bins fixed across arms and report the
+    number of points contributing to each estimate."""
     vs0, mg0, vm0 = point_stats(probs[REF], mvar[REF], seen)
-    ok = ~np.isnan(vs0) & ~np.isnan(vm0)
-    bins = pd.qcut(mg0[ok], n_bins, labels=False, duplicates="drop")
-    rows = [
-        dict(
-            dataset=ds,
-            arm=REF,
-            bin="all",
-            stat="rho(Var_S, Var_m)",
-            value=spearmanr(vs0[ok], vm0[ok]).statistic,
-        )
-    ]
-    for b in np.unique(bins):
-        m = bins == b
-        rows.append(
-            dict(
+    ok = np.isfinite(vs0) & np.isfinite(mg0) & np.isfinite(vm0)
+    bins = np.full(len(mg0), np.nan)
+    if ok.any():
+        bins[ok] = pd.qcut(mg0[ok], n_bins, labels=False, duplicates="drop")
+    groups = {"all": np.ones(len(mg0), dtype=bool)}
+    groups.update({int(b): bins == b for b in np.unique(bins[~np.isnan(bins)])})
+    rows = []
+
+    def report(arm, values, label):
+        for group, mask in groups.items():
+            keep = mask & ok & np.isfinite(values)
+            x, y = values[keep], vm0[keep]
+            counts = dict(
                 dataset=ds,
-                arm=REF,
-                bin=int(b),
-                stat="rho(Var_S, Var_m)",
-                value=spearmanr(vs0[ok][m], vm0[ok][m]).statistic,
+                arm=arm,
+                bin=group,
+                n_points=len(x),
+                excluded=mask.sum() - len(x),
             )
-        )
+            rho = np.nan
+            if len(x) > 1 and np.ptp(x) and np.ptp(y):
+                rho = spearmanr(x, y).statistic
+            rows.append(dict(**counts, stat=label, value=rho))
+            if group == "all" and arm != REF:
+                rows.append(
+                    dict(
+                        **counts,
+                        stat="mean log reduction",
+                        value=x.mean() if len(x) else np.nan,
+                    )
+                )
+
+    report(REF, vs0, "rho(Var_S, Var_m)")
     for a in ("DCT lam=5", "DCT lam=15", "dropout=0.5", "dropout=0.7", "wd=10"):
         vs, _, _ = point_stats(probs[a], mvar[a], seen)
-        red = np.log(vs0[ok]) - np.log(vs[ok])  # positive = variance reduced
-        rows.append(
-            dict(
-                dataset=ds,
-                arm=a,
-                bin="all",
-                stat="rho(reduction, Var_m0)",
-                value=spearmanr(red, vm0[ok]).statistic,
-            )
-        )
-        rows.append(
-            dict(
-                dataset=ds,
-                arm=a,
-                bin="all",
-                stat="mean log reduction",
-                value=red.mean(),
-            )
-        )
-        for b in np.unique(bins):
-            m = bins == b
-            rows.append(
-                dict(
-                    dataset=ds,
-                    arm=a,
-                    bin=int(b),
-                    stat="rho(reduction, Var_m0)",
-                    value=spearmanr(red[m], vm0[ok][m]).statistic,
-                )
-            )
+        valid = ok & (vs0 > 0) & np.isfinite(vs) & (vs > 0)
+        reduction = np.full(len(vs), np.nan)
+        reduction[valid] = np.log(vs0[valid]) - np.log(vs[valid])
+        report(a, reduction, "rho(reduction, Var_m0)")
     return pd.DataFrame(rows)
 
 
@@ -335,6 +326,30 @@ def data_equivalents(df):
     return pd.DataFrame(rows)
 
 
+def agreement_matches(drop, target):
+    """Return all matching (rate, accuracy) pairs along adjacent rate segments.
+
+    For a segment exactly at the target, report its two endpoints.
+    """
+    curve = drop.sort_index()
+    q = curve.index.to_numpy()
+    agreement = curve.agree.to_numpy()
+    accuracy = curve.acc.to_numpy()
+    matches = []
+    for i, (rate, y) in enumerate(zip(q, agreement)):
+        if y == target:
+            matches.append((rate, accuracy[i]))
+        if i and min(y, agreement[i - 1]) < target < max(y, agreement[i - 1]):
+            weight = (target - agreement[i - 1]) / (y - agreement[i - 1])
+            matches.append(
+                (
+                    q[i - 1] + weight * (rate - q[i - 1]),
+                    accuracy[i - 1] + weight * (accuracy[i] - accuracy[i - 1]),
+                )
+            )
+    return matches
+
+
 def linear_summary():
     df = pd.read_csv(RES / "linear.csv")
     rows = []
@@ -365,25 +380,41 @@ def linear_summary():
         means = g.groupby("arm")[["acc", "agree", "confidence"]].mean()
         drop = g[g.family == "dropout"].groupby("param")[["acc", "agree"]].mean()
         target = means.loc["DCT lam=5"]
-        order = np.argsort(drop.agree.values)
-        q_eq = np.interp(
-            target.agree, drop.agree.values[order], drop.index.values[order]
-        )
-        acc_at_q = np.interp(q_eq, drop.index.values, drop.acc.values)
-        rows.append(
-            dict(
-                scenario=sc,
-                n=n,
-                sweep="dropout",
-                target="DCT lam=5",
-                metric="q_equivalent",
-                delta=q_eq,
-                se=np.nan,
-                t=target.acc - acc_at_q,
-                in_range=1.0,
+        matches = agreement_matches(drop, target.agree)
+        for rate, accuracy in matches or [(np.nan, np.nan)]:
+            rows.append(
+                dict(
+                    scenario=sc,
+                    n=n,
+                    sweep="dropout",
+                    target="DCT lam=5",
+                    metric="q_equivalent",
+                    delta=rate,
+                    accuracy_gap=target.acc - accuracy,
+                    in_range=float(bool(matches)),
+                )
             )
-        )
     return pd.DataFrame(rows)
+
+
+def write_mechanism():
+    votes, targ, temp = [], [], []
+    sizes = {k: len(v[1]) for k, v in datasets().items()}
+    for ds in datasets_names():
+        expected = set(pd.read_csv(RES / f"{ds}.csv").trial)
+        actual = {
+            int(p.stem.split("_")[1]) for p in (RES / "preds" / ds).glob("trial_*.npz")
+        }
+        if actual != expected:
+            raise ValueError(
+                f"Prediction trials do not match the summary rows for {ds}"
+            )
+        y, probs, mvar, seen = load_preds(ds, sizes[ds])
+        votes.append(vote_table(ds, y, probs, seen))
+        targ.append(targeting_table(ds, probs, mvar, seen))
+        temp.append(temperature_table(ds, sizes[ds]))
+    for frames, name in [(votes, "votes"), (targ, "targeting"), (temp, "temperature")]:
+        pd.concat(frames).to_csv(RES / f"{name}.csv", index=False)
 
 
 def main():
@@ -398,17 +429,10 @@ def main():
     frontier_table(df).to_csv(RES / "matched_frontier.csv", index=False)
     seed_vs_sample(df).to_csv(RES / "seed_vs_sample.csv", index=False)
     data_equivalents(df).to_csv(RES / "data_equivalents.csv", index=False)
-    votes, targ, temp = [], [], []
-    sizes = {k: len(v[1]) for k, v in datasets().items()}
-    for ds in datasets_names():
-        y, probs, mvar, seen = load_preds(ds, sizes[ds])
-        votes.append(vote_table(ds, y, probs, seen))
-        targ.append(targeting_table(ds, probs, mvar, seen))
-        temp.append(temperature_table(ds, sizes[ds]))
-        print(f"mechanism tables: {ds}", flush=True)
-    pd.concat(votes).to_csv(RES / "votes.csv", index=False)
-    pd.concat(targ).to_csv(RES / "targeting.csv", index=False)
-    pd.concat(temp).to_csv(RES / "temperature.csv", index=False)
+    if (RES / "preds").is_dir():
+        write_mechanism()
+    else:
+        print("No per-trial predictions. Leaving existing mechanism tables unchanged.")
     if (RES / "linear.csv").exists():
         linear_summary().to_csv(RES / "linear_summary.csv", index=False)
     print("wrote results/*.csv")

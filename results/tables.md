@@ -1,4 +1,4 @@
-**Table 1. Paired change against `standard`, two models on disjoint halves.** Percentage points, mean ± paired SE over 50 trials; Δ accuracy / Δ agreement.
+**Table 1. Paired change against `standard`, two models on disjoint halves.** Percentage points, mean ± paired SE over 50 trials. Δ accuracy / Δ agreement.
 
 | Arm | Adult (3k) | Breast Cancer | High Noise | Small Sample | High Dim |
 |---|---|---|---|---|---|
@@ -15,7 +15,7 @@
 | `seed-ens-5` | +0.3 ± 0.1 / +1.0 ± 0.2 | +0.1 ± 0.1 / +0.1 ± 0.1 | +1.9 ± 0.2 / +2.4 ± 0.6 | +0.9 ± 0.2 / +1.7 ± 0.6 | +1.8 ± 0.4 / +4.1 ± 0.9 |
 | `data=50%` | -0.7 ± 0.1 / -1.4 ± 0.4 | -0.7 ± 0.1 / -0.8 ± 0.2 | -8.4 ± 0.6 / -12.4 ± 1.4 | -4.3 ± 0.5 / -6.9 ± 1.1 | -6.5 ± 0.6 / -10.4 ± 2.0 |
 
-**Table 2. Agreement relative to the single-pass frontier at the same accuracy.** The frontier is the best of the dropout-rate and weight-decay sweeps at each accuracy (upper envelope, linearly interpolated). Points, mean ± bootstrap SE over trials; negative means the frontier does better.
+**Table 2. Agreement relative to the single-pass frontier at the target accuracy or better.** Interpolate between undominated settings in the dropout and weight decay sweeps. Below that range use the highest-agreement setting. Points, mean ± bootstrap SE over trials. Negative means the frontier does better.
 
 | Arm | Adult (3k) | Breast Cancer | High Noise | Small Sample | High Dim |
 |---|---|---|---|---|---|
@@ -26,7 +26,7 @@
 | `bagging-5` | -0.1 ± 0.4 | -0.4 ± 0.2 | -2.6 ± 0.7 | -2.0 ± 0.6 | -2.6 ± 1.2 |
 | `seed-ens-5` | -0.8 ± 0.3 | -0.3 ± 0.2 | more accurate than any frontier point | -1.4 ± 0.4 | +1.7 ± 0.7 |
 
-**Table 3. Where the disagreement goes.** Change vs `standard` in disagreement between two seeds on the same half (seed) and between the two halves (sample), in points. `standard` row: levels.
+**Table 3. Where the disagreement goes.** Change vs `standard` in disagreement between two seeds on the same half (seed) and between the two halves with different seeds (sample), in points. `standard` row: levels.
 
 | Arm | Adult (3k) | Breast Cancer | High Noise | Small Sample | High Dim |
 |---|---|---|---|---|---|
@@ -38,7 +38,7 @@
 | `seed-ens-5` | -3.1 seed, -1.0 sample | -0.7 seed, -0.1 sample | -7.3 seed, -2.4 sample | -4.5 seed, -1.7 sample | -11.3 seed, -4.1 sample |
 | `bagging-5` | -1.6 seed, -1.8 sample | -0.2 seed, +0.1 sample | -0.6 seed, +0.5 sample | -0.6 seed, -1.0 sample | -1.9 seed, +0.3 sample |
 
-**Table 4. The vote ensemble.** Over the ~30 models that saw each test point: pairwise disagreement, mean error, and overconfidence (mean vote share of the majority class minus majority-vote accuracy). Under a calibrated vote ensemble disagreement would equal error (Jiang et al. 2022).
+**Table 4. The vote ensemble.** Over the ~30 models evaluated on each test point, we report pairwise disagreement, mean error and overconfidence (mean vote share of the majority class minus majority-vote accuracy). Training sets can overlap across trials.
 
 | Arm | Adult (3k) | Breast Cancer | High Noise | Small Sample | High Dim |
 |---|---|---|---|---|---|
@@ -47,14 +47,14 @@
 | `DCT lam=5` | 7.8 / 16.5 / +10.3 | 2.7 / 3.2 / +0.8 | 21.7 / 27.7 / +9.1 | 13.0 / 18.0 / +6.7 | 31.0 / 34.2 / +5.6 |
 | `seed-ens-5` | 6.0 / 16.2 / +11.5 | 2.7 / 3.2 / +0.7 | 19.4 / 26.7 / +10.0 | 12.1 / 17.6 / +6.8 | 27.3 / 32.7 / +9.2 |
 
-**Table 5. Linear simulation: DCT λ=5 against the sweeps.** Δ agreement at matched accuracy (points ± SE), and the dropout rate whose agreement equals DCT λ=5's, with the accuracy gap between them.
+**Table 5. Linear simulation: DCT λ=5 against the sweeps.** The first two columns use the accuracy rule in Table 2 (points ± bootstrap SE). The last two give every interpolated dropout rate matching DCT agreement and the corresponding DCT minus dropout accuracy gap in points, in the same order.
 
 | Scenario, n | vs dropout sweep | vs ridge sweep | equivalent q | accuracy gap |
 |---|---|---|---|---|
-| bottom, 100 | -14.2 ± 1.6 | -15.9 ± 1.8 | 0.72 | -0.0 |
-| bottom, 300 | -20.4 ± 1.1 | -23.5 ± 1.1 | 0.73 | +0.0 |
-| top, 100 | +0.1 ± 0.2 | -0.1 ± 0.2 | 0.73 | +0.3 |
-| top, 300 | +0.0 ± 0.1 | +0.0 ± 0.1 | 0.69 | +0.0 |
+| bottom, 100 | -14.2 ± 1.6 | -15.9 ± 1.8 | 0.723 | -0.002 |
+| bottom, 300 | -20.4 ± 1.1 | -23.5 ± 1.1 | 0.725 | +0.039 |
+| top, 100 | +0.1 ± 0.2 | -0.1 ± 0.2 | 0.676, 0.734 | +0.044, +0.327 |
+| top, 300 | +0.0 ± 0.1 | +0.0 ± 0.1 | 0.695, 0.704 | +0.031, +0.070 |
 
 **Table 6. Protocol check: fixed 30 epochs, no validation split (the original protocol).** Δ accuracy / Δ agreement vs `standard`, points.
 
@@ -65,3 +65,12 @@
 | `DCT lam=5` | +0.6 ± 0.1 / +1.9 ± 0.2 | +0.0 ± 0.1 / -0.0 ± 0.1 | +0.5 ± 0.2 / +2.1 ± 0.4 | +0.5 ± 0.2 / +1.3 ± 0.3 | +0.0 ± 0.2 / +0.9 ± 0.4 |
 | `DCT lam=15` | +1.0 ± 0.1 / +3.2 ± 0.2 | +0.1 ± 0.1 / +0.3 ± 0.1 | -1.0 ± 0.2 / +1.8 ± 0.6 | +0.2 ± 0.2 / +2.7 ± 0.5 | +0.1 ± 0.3 / +1.8 ± 0.4 |
 | `seed-ens-5` | +0.4 ± 0.1 / +1.2 ± 0.2 | -0.0 ± 0.1 / +0.0 ± 0.1 | +1.0 ± 0.2 / +2.4 ± 0.4 | +0.5 ± 0.2 / +1.0 ± 0.2 | +0.9 ± 0.2 / +1.9 ± 0.4 |
+
+**Table 7. Adult with training-only preprocessing.** Mean paired differences ± SE in percentage points for 50 trials. The two models use different halves and different seeds.
+
+| Protocol | Contrast | Δ accuracy | Δ agreement |
+|---|---|---|---|
+| Early stopping | `DCT lam=5` − `standard` | +0.22 ± 0.08 | +0.32 ± 0.25 |
+| Early stopping | `wd=10` − `DCT lam=5` | -0.33 ± 0.11 | +1.07 ± 0.34 |
+| 30 epochs | `DCT lam=5` − `standard` | +0.76 ± 0.08 | +2.10 ± 0.17 |
+| 30 epochs | `wd=10` − `DCT lam=5` | -0.06 ± 0.12 | +5.09 ± 0.27 |

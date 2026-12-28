@@ -3,8 +3,8 @@
 Per trial: hold out 30% as a test set, split the rest into two disjoint halves,
 and inside each half reserve 20% for early stopping. Three models per arm:
   A  half 1, seed a
-  B  half 2, seed a        (A, B): differ in training sample and seed
-  C  half 1, seed b        (A, C): differ in seed only
+  B  half 2, seed b        (A, B): differ in training sample and seed
+  C  half 1, seed c        (A, C): differ in seed only
 All arms see the same splits in a trial, so differences are paired by trial.
 
 Arms (dropout 0.3, one pass unless stated):
@@ -16,10 +16,10 @@ Arms (dropout 0.3, one pass unless stated):
 
 Training uses early stopping on a validation fifth of each half. With
 --fixed-epochs 30 every model instead trains on the whole half for 30 epochs,
-the original notebook's protocol, as a robustness run (results/fixed30/).
+the original notebook's budget (results/train_only/fixed30/).
 
-Writes results/<dataset>.csv (one row per arm x pair type x trial) and
-results/preds/<dataset>/trial_<t>.npz with every model's test probabilities, its
+Writes <out>/<dataset>.csv (one row per arm x pair type x trial) and
+<out>/preds/<dataset>/trial_<t>.npz with every model's test probabilities, its
 mask variance, and the test labels, for the mechanism tests in analysis.py.
 Finished datasets are skipped on rerun.
 """
@@ -93,38 +93,53 @@ def datasets():
     }  # fmt: skip
     adult = fetch_openml("adult", version=2, as_frame=True)
     X, y = adult.data, (adult.target == ">50K").astype(int).to_numpy()
-    cats = X.select_dtypes("category").columns
-    enc = ColumnTransformer(
-        [("cat", OneHotEncoder(min_frequency=50, handle_unknown="infrequent_if_exist",
-                               sparse_output=False), cats)],
-        remainder="passthrough",
-    )  # fmt: skip
     # A 3000-row subsample keeps Adult at the scale of the other datasets.
     idx = np.random.default_rng(0).choice(len(X), 3000, replace=False)
-    out["Adult (3k)"] = (enc.fit_transform(X.iloc[idx]).astype(float), y[idx])
+    out["Adult (3k)"] = (X.iloc[idx], y[idx])
     return out
 
 
 class Half:
-    """One training half: scaler fit on it, a train/val split inside it.
+    """Fit the feature transformation on rows used for optimization."""
 
-    With a fixed epoch budget there is nothing to validate, so the whole half
-    is used for training (as in the original notebook)."""
-
-    def __init__(self, X, y, seed, val_split=True):
-        self.scaler = StandardScaler().fit(X)
-        Xs = torch.tensor(self.scaler.transform(X)).float()
-        ys = torch.tensor(y)
+    def __init__(self, X, y, seed, val_split=True, frac=1.0, subset_seed=None):
+        tr = va = np.arange(len(X))
         if val_split:
-            tr, va = train_test_split(
-                np.arange(len(X)), test_size=0.2, random_state=seed
+            tr, va = train_test_split(tr, test_size=0.2, random_state=seed)
+        if frac < 1:
+            tr = np.random.default_rng(subset_seed).choice(
+                tr, int(frac * len(tr)), replace=False
             )
-        else:
-            tr = va = np.arange(len(X))
+        self.encoder = None
+        if isinstance(X, pd.DataFrame):
+            cats = X.select_dtypes("category").columns
+            self.encoder = ColumnTransformer(
+                [
+                    (
+                        "cat",
+                        OneHotEncoder(
+                            min_frequency=50,
+                            handle_unknown="infrequent_if_exist",
+                            sparse_output=False,
+                        ),
+                        cats,
+                    )
+                ],
+                remainder="passthrough",
+            )
+            self.encoder.fit(X.iloc[tr])
+        self.scaler = StandardScaler().fit(self._encode(X)[tr])
+        Xs = self.transform(X)
+        ys = torch.tensor(y)
         self.Xtr, self.ytr, self.Xval, self.yval = Xs[tr], ys[tr], Xs[va], ys[va]
 
+    def _encode(self, X):
+        return (
+            self.encoder.transform(X).astype(float) if self.encoder is not None else X
+        )
+
     def transform(self, X):
-        return torch.tensor(self.scaler.transform(X)).float()
+        return torch.tensor(self.scaler.transform(self._encode(X))).float()
 
 
 def fit_arm(cfg, half, Xte, seed, fixed_epochs=None):
@@ -132,12 +147,10 @@ def fit_arm(cfg, half, Xte, seed, fixed_epochs=None):
     cfg = dict(cfg)
     if fixed_epochs:
         cfg |= dict(patience=None, max_epochs=fixed_epochs)
-    ensemble, k, frac = cfg.pop("ensemble", None), cfg.pop("k", 1), cfg.pop("frac", 1.0)
+    ensemble, k = cfg.pop("ensemble", None), cfg.pop("k", 1)
+    cfg.pop("frac", None)
     rng = np.random.default_rng(seed)
     Xtr, ytr = half.Xtr, half.ytr
-    if frac < 1:
-        keep = rng.choice(len(Xtr), int(frac * len(Xtr)), replace=False)
-        Xtr, ytr = Xtr[keep], ytr[keep]
     probs, epochs = [], []
     for m in range(k):
         Xm, ym = Xtr, ytr
@@ -167,17 +180,14 @@ def one_trial(X, y, trial, preds_dir, fixed_epochs=None, arms=None):
     for arm, cfg in ARMS.items():
         if arms and arm not in arms:
             continue
-        fits = {
-            "A": fit_arm(
-                cfg, halves[0], halves[0].transform(Xte), base + 0, fixed_epochs
-            ),
-            "B": fit_arm(
-                cfg, halves[1], halves[1].transform(Xte), base + 1, fixed_epochs
-            ),
-            "C": fit_arm(
-                cfg, halves[0], halves[0].transform(Xte), base + 2, fixed_epochs
-            ),
-        }
+        fits = {}
+        for tag, h, seed in (("A", 0, base), ("B", 1, base + 1), ("C", 0, base + 2)):
+            half = halves[h]
+            if "frac" in cfg:
+                # A and C share both the data fraction and the preprocessing.
+                Xh, yh = ((X1, y1), (X2, y2))[h]
+                half = Half(Xh, yh, trial, not fixed_epochs, cfg["frac"], base + h)
+            fits[tag] = fit_arm(cfg, half, half.transform(Xte), seed, fixed_epochs)
         for tag, (p, mv, ep) in fits.items():
             store[f"{arm}/{tag}/p"] = p.astype(np.float32)
             if mv is not None:
@@ -193,7 +203,7 @@ def one_trial(X, y, trial, preds_dir, fixed_epochs=None, arms=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--trials", type=int, default=50)
-    ap.add_argument("--out", type=Path, default=Path("results"))
+    ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--datasets", nargs="*", default=None)
     ap.add_argument(
         "--arms",
@@ -209,6 +219,16 @@ def main():
         "validation split (the original protocol); default is early stopping",
     )
     args = ap.parse_args()
+    out = Path("results/train_only")
+    if args.fixed_epochs:
+        out = out / f"fixed{args.fixed_epochs}"
+    if args.out is None:
+        args.out = out
+    if args.out.resolve() in {
+        Path("results").resolve(),
+        Path("results/fixed30").resolve(),
+    }:
+        ap.error("Use a separate output directory for training-only preprocessing")
     for name, (X, y) in datasets().items():
         if args.datasets and name not in args.datasets:
             continue
