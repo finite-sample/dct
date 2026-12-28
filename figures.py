@@ -38,7 +38,7 @@ SWEEP = {
         "wd=3",
         "wd=5",
         "wd=10",
-    ],  # 20 and 30 collapse, off-panel
+    ],
     "DCT": ["DCT lam=0.5", "DCT lam=1.5", "DCT lam=5", "DCT lam=15"],
     "data": ["data=25%", "data=50%", "data=75%", "standard"],
 }
@@ -83,7 +83,7 @@ def pct(x):
 def frontier_figure():
     p = pd.read_csv(RES / "paired_vs_standard.csv")
     p = p[p.pair == "sample"].set_index(["dataset", "arm"])
-    fig, axes = plt.subplots(1, 5, figsize=(14, 3.6), sharey=False)
+    fig, axes = plt.subplots(1, 5, figsize=(14, 4.1), sharey=False)
     for ax, ds in zip(axes, DATASETS):
         g = p.loc[ds]
         for fam, arms in SWEEP.items():
@@ -142,39 +142,38 @@ def frontier_figure():
                     "DCT lam=5, 2 passes": "DCT λ=5, 2 passes",
                 }[arm],
             )
-        for arm in ("DCT lam=5", "wd=10", "seed-ens-5", "bagging-5", "dropout=0.7"):
-            if ds == "Breast Cancer":  # everything sits at the ceiling; labels collide
-                break
+        for arm, marker, label, family in (
+            ("DCT lam=5", "*", "DCT λ=5, 5 passes", "DCT"),
+            ("wd=10", "v", "weight decay 10", "wd"),
+        ):
             r = g.loc[arm]
-            ax.annotate(
-                SHORT[arm],
-                (pct(r.d_acc), pct(r.d_agree)),
-                xytext=(4, 3),
-                textcoords="offset points",
-                fontsize=7,
-                color=C["muted"],
+            ax.plot(
+                pct(r.d_acc),
+                pct(r.d_agree),
+                marker,
+                color=C[family],
+                markeredgecolor=C["text"],
+                markeredgewidth=0.5,
+                ms=9 if marker == "*" else 6,
+                label=label,
+                zorder=5,
             )
         ax.axhline(0, color="#c3c2b7", lw=0.6)
         ax.axvline(0, color="#c3c2b7", lw=0.6)
         ax.set_title(ds)
         ax.grid(True, zorder=0)
-        lo = min(-2.5, pct(g.loc[SWEEP["data"][1:], "d_acc"].min()) - 0.5)
-        ax.set_xlim(lo, max(2.5, pct(g.d_acc.max()) + 0.8))
-        ax.set_ylim(
-            min(-3, pct(g.loc["data=50%", "d_agree"]) - 1),
-            max(5, pct(g.d_agree.max()) + 1),
-        )
+        ax.margins(0.09)
     axes[0].set_ylabel("Δ agreement vs standard (points)")
     axes[2].set_xlabel("Δ accuracy vs standard (points)")
     hd, lb = axes[0].get_legend_handles_labels()
-    fig.legend(hd, lb, loc="lower center", ncol=7, bbox_to_anchor=(0.5, -0.04))
+    fig.legend(hd, lb, loc="lower center", ncol=5, bbox_to_anchor=(0.5, -0.08))
     fig.suptitle(
-        "Two models trained on disjoint halves, paired change against standard "
-        "(dropout 0.3, early stopping); mean ± SE over 50 trials",
+        "Different halves and seeds, mean ± SE over 50 trials "
+        "with early stopping. Weight decay shown through 10.",
         y=1.02,
         fontsize=10,
     )
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
     fig.savefig(RES / "frontier.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
@@ -190,7 +189,7 @@ def linear_figure():
     fams = [
         ("ridge", "ridge", "ridge (C)"),
         ("dropout", "dropout", "dropout (q)"),
-        ("DCT", "DCT", "DCT λ, closed form"),
+        ("DCT", "DCT", "DCT λ, approximation"),
         ("DCT-masks", "DCT", "DCT λ, sampled masks"),
     ]
     for ax, (sc, n) in zip(
@@ -227,22 +226,18 @@ def linear_figure():
                 label=label,
                 zorder=4,
             )
-        for arm, txt in (
-            ("DCT lam=5", "λ=5"),
-            ("dropout q=0.7", "q=0.7"),
-            ("dropout q=0.3", "q=0.3"),
-            ("ridge C=0.1", "C=0.1"),
-            ("DCT lam=0.5", "λ=0.5"),
-        ):
-            r = h[h.arm == arm].iloc[0]
-            ax.annotate(
-                txt,
-                (pct(r.acc), pct(r.agree)),
-                xytext=(4, -8),
-                textcoords="offset points",
-                fontsize=7,
-                color=C["muted"],
-            )
+        r = h[h.arm == "DCT lam=5"].iloc[0]
+        ax.plot(
+            pct(r.acc),
+            pct(r.agree),
+            "*",
+            ms=9,
+            color=C["DCT"],
+            markeredgecolor=C["text"],
+            markeredgewidth=0.5,
+            label="DCT λ=5, approximation",
+            zorder=5,
+        )
         ax.set_title(
             f"signal on the {'largest' if sc == 'top' else 'smallest'} "
             f"eigendirections, "
@@ -252,14 +247,13 @@ def linear_figure():
         ax.set_xlabel("accuracy (%)")
         ax.set_ylabel("agreement (%)")
     h_, l_ = axes[0, 0].get_legend_handles_labels()
-    fig.legend(h_, l_, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.03))
+    fig.legend(h_, l_, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.06))
     fig.suptitle(
-        "Linear-logistic simulation: every sweep traces the same "
-        "accuracy–agreement curve",
+        "Accuracy and agreement in the linear simulation",
         y=1.0,
         fontsize=10,
     )
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
     fig.savefig(RES / "linear_frontier.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
@@ -317,10 +311,10 @@ def mechanism_figure():
     ax.set_xlim(-lim, lim)
     ax.set_ylim(-lim, lim)
     ax.set_xlabel("Δ disagreement, same data / different seed (points)")
-    ax.set_ylabel("Δ disagreement, different data (points)")
+    ax.set_ylabel("Δ disagreement, different data and seed (points)")
     ax.set_title(
-        "(a) Which variance does each method remove?\n"
-        "below the diagonal: sample variance also fell",
+        "(a) How often do retrained models disagree?\n"
+        "Negative values indicate less disagreement",
         fontsize=9,
     )
     ax.legend(loc="upper left")
@@ -369,7 +363,8 @@ def mechanism_figure():
     ax.set_xlabel("Δ agreement vs standard (points)")
     ax.set_ylabel("Δ vote-ensemble overconfidence (points)")
     ax.set_title(
-        "(b) Agreement gains come with a more\nover-confident vote ensemble", fontsize=9
+        "(b) Agreement and vote confidence\nrelative to majority-vote accuracy",
+        fontsize=9,
     )
     # (c) targeting
     t = pd.read_csv(RES / "targeting.csv")
@@ -393,8 +388,8 @@ def mechanism_figure():
     ax.set_xticklabels([SHORT.get(a, a) for a in arms], fontsize=8)
     ax.set_ylabel("Spearman ρ(variance reduction, baseline mask variance)")
     ax.set_title(
-        "(c) Is the variance reduction concentrated where\nmask variance was high? "
-        "(one bar per dataset)",
+        "(c) Variance reduction vs mask variance\n"
+        "Adult, Breast Cancer, High Noise, Small Sample, High Dim",
         fontsize=9,
     )
     ax.grid(True, axis="y", zorder=0)
@@ -427,7 +422,7 @@ def tables():
     ]
     out.append(
         "**Table 1. Paired change against `standard`, two models on disjoint halves.** "
-        "Percentage points, mean ± paired SE over 50 trials; "
+        "Percentage points, mean ± paired SE over 50 trials. "
         "Δ accuracy / Δ agreement.\n"
     )
     out.append("| Arm | " + " | ".join(DATASETS) + " |")
@@ -445,12 +440,11 @@ def tables():
     )
     out.append(
         "\n**Table 2. Agreement relative to the single-pass frontier "
-        "at the same accuracy.** "
-        "The frontier is the best of the dropout-rate and weight-decay "
-        "sweeps at each accuracy "
-        "(upper envelope, linearly interpolated). Points, mean "
-        "± bootstrap SE over trials; "
-        "negative means the frontier does better.\n"
+        "at the target accuracy or better.** "
+        "Interpolate between undominated settings in the dropout and weight "
+        "decay sweeps. Below that range use the highest-agreement setting. "
+        "Points, mean ± bootstrap SE over trials. Negative means the frontier "
+        "does better.\n"
     )
     out.append("| Arm | " + " | ".join(DATASETS) + " |")
     out.append("|---|" + "---|" * len(DATASETS))
@@ -476,7 +470,7 @@ def tables():
         "\n**Table 3. Where the disagreement goes.** Change vs "
         "`standard` in disagreement between "
         "two seeds on the same half (seed) and between the two "
-        "halves (sample), in points. "
+        "halves with different seeds (sample), in points. "
         "`standard` row: levels.\n"
     )
     out.append("| Arm | " + " | ".join(DATASETS) + " |")
@@ -504,12 +498,10 @@ def tables():
     v = pd.read_csv(RES / "votes.csv").set_index(["dataset", "arm"])
     out.append(
         "\n**Table 4. The vote ensemble.** Over the ~30 models "
-        "that saw each test point: pairwise "
-        "disagreement, mean error, and overconfidence (mean vote "
-        "share of the majority class "
-        "minus majority-vote accuracy). Under a calibrated vote "
-        "ensemble disagreement would equal "
-        "error (Jiang et al. 2022).\n"
+        "evaluated on each test point, we report pairwise "
+        "disagreement, mean error and overconfidence (mean vote share of "
+        "the majority class minus majority-vote accuracy). Training sets "
+        "can overlap across trials.\n"
     )
     out.append("| Arm | " + " | ".join(DATASETS) + " |")
     out.append("|---|" + "---|" * len(DATASETS))
@@ -524,10 +516,10 @@ def tables():
     ls = pd.read_csv(RES / "linear_summary.csv")
     out.append(
         "\n**Table 5. Linear simulation: DCT λ=5 against the "
-        "sweeps.** Δ agreement at matched "
-        "accuracy (points ± SE), and the dropout rate whose agreement "
-        "equals DCT λ=5's, with "
-        "the accuracy gap between them.\n"
+        "sweeps.** The first two columns use the accuracy rule in Table 2 "
+        "(points ± bootstrap SE). The last two give every interpolated dropout "
+        "rate matching DCT agreement and the corresponding DCT minus dropout "
+        "accuracy gap in points, in the same order.\n"
     )
     out.append(
         "| Scenario, n | vs dropout sweep | vs ridge sweep | "
@@ -535,7 +527,11 @@ def tables():
     )
     out.append("|---|---|---|---|---|")
     for (sc, n), g in ls.groupby(["scenario", "n"]):
-        q = g[(g.metric == "q_equivalent") & (g.target == "DCT lam=5")].iloc[0]
+        q = g[(g.metric == "q_equivalent") & (g.target == "DCT lam=5")].dropna(
+            subset=["delta"]
+        )
+        matches = ", ".join(f"{rate:.3f}" for rate in q.delta) or "out of range"
+        gaps = ", ".join(f"{100*gap:+.3f}" for gap in q.accuracy_gap) or "—"
         dd = g[
             (g.metric == "agree") & (g.target == "DCT lam=5") & (g.sweep == "dropout")
         ].iloc[0]
@@ -544,7 +540,7 @@ def tables():
         ].iloc[0]
         out.append(
             f"| {sc}, {n} | {fmt(dd.delta, dd.se)} | {fmt(dr.delta, dr.se)} | "
-            f"{q.delta:.2f} | {100 * q.t:+.1f} |"
+            f"{matches} | {gaps} |"
         )
     fixed = RES / "fixed30" / "paired_vs_standard.csv"
     if fixed.exists():
@@ -564,6 +560,26 @@ def tables():
                 for d in DATASETS
             ]
             out.append(f"| `{a}` | " + " | ".join(cells) + " |")
+    out.append(
+        "\n**Table 7. Adult with training-only preprocessing.** "
+        "Mean paired differences ± SE in percentage points for 50 trials. "
+        "The two models use different halves and different seeds.\n"
+    )
+    out.append("| Protocol | Contrast | Δ accuracy | Δ agreement |")
+    out.append("|---|---|---|---|")
+    for protocol, label in [("early", "Early stopping"), ("fixed30", "30 epochs")]:
+        df = pd.read_csv(RES / "checks" / f"adult_{protocol}.csv")
+        wide = df[df.pair == "sample"].pivot(
+            index="trial", columns="arm", values=["acc", "agree"]
+        )
+        if len(wide) != 50 or wide.isna().any().any():
+            raise ValueError(f"Incomplete training-only Adult results for {label}")
+        for a, b in [("DCT lam=5", "standard"), ("wd=10", "DCT lam=5")]:
+            cells = []
+            for metric in ("acc", "agree"):
+                delta = wide[metric][a] - wide[metric][b]
+                cells.append(f"{100*delta.mean():+.2f} ± {100*delta.sem():.2f}")
+            out.append(f"| {label} | `{a}` − `{b}` | " + " | ".join(cells) + " |")
     text = "\n".join(out) + "\n"
     (RES / "tables.md").write_text(text)
     readme = Path("README.md")

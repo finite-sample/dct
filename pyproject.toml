@@ -23,7 +23,7 @@ package = false
 [tool.isort]
 profile = "black"
 known_first_party = ["dct", "analysis"]
-skip_gitignore = true
+extend_skip = ["cache", "data"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

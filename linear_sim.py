@@ -1,4 +1,4 @@
-"""Linear-logistic simulation: where the DCT penalty has a closed form.
+"""Linear-logistic simulation: with a local approximation to DCT.
 
 Data: x ~ N(0, Sigma) in d = 30 dimensions with eigenvalues 1/k. The true
 coefficient lies on the five largest eigendirections (scenario `top`: shrinkage
@@ -10,12 +10,12 @@ test set; the two fits are scored for accuracy and agreement.
 Arms:
   ridge C=c          sklearn L2 logistic regression, the plain shrinkage frontier
   dropout q=q        logistic regression with Wager, Wang & Liang's (2013)
-                     closed-form dropout penalty
+                     second-order dropout approximation
                        q/(1-q)/2 * mean_i p_i(1-p_i) sum_j w_j^2 x_ij^2
   DCT lam=l          the dropout q=0.3 penalty plus the delta-method DCT penalty
                        2 l q/(1-q) * mean_i (p_i(1-p_i))^2 sum_j w_j^2 x_ij^2
   DCT-masks lam=l    the actual DCT loss with sampled masks, 5 passes
-                     (checks the closed form); `2 passes` is the gradient-noise null
+                     (checks the approximation); `2 passes` is the gradient-noise null
   bagging-5          five bootstrap refits of dropout q=0.3, probabilities averaged
   DCT lam=5 + bagging-5
 
@@ -72,7 +72,7 @@ def sample(cov, beta, n, rng):
 
 
 def fit_penalized(X, y, q, lam, max_iter=300):
-    """Logistic regression with the closed-form dropout (+ DCT) penalty, by L-BFGS."""
+    """Logistic regression with the approximate dropout (+ DCT) penalty, by L-BFGS."""
     Xt, yt = torch.tensor(X), torch.tensor(y, dtype=torch.float64)
     w = torch.zeros(D, dtype=torch.float64, requires_grad=True)
     b = torch.zeros(1, dtype=torch.float64, requires_grad=True)

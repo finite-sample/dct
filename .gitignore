@@ -214,3 +214,4 @@ compute.log
 
 # regenerable per-point predictions (make experiment)
 results/preds/
+results/train_only/

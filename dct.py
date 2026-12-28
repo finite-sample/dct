@@ -164,14 +164,14 @@ def vote_metrics(hard, y, n_bins=10):
 
 
 def vote_metrics_from_counts(counts, y, n_bins=10):
-    """Statistics of the vote ensemble over independently trained models.
+    """Statistics of the observed vote ensemble.
 
     `counts[i, c]` is how many models voted class c on test point i; the number
     of models may differ across points. pi_c(x) is the share voting c. Jiang,
     Nagarajan, Baek & Kolter (2022): if the vote ensemble is class-aggregated
-    calibrated, expected disagreement between two models equals expected test
-    error, so agreement in excess of 1 - error measures vote-ensemble
-    overconfidence.
+    calibrated, expected disagreement between independent model draws equals
+    expected test error. The signed majority-vote confidence gap below is
+    a separate statistic.
 
     Returns the two sides of that identity (disagreement as the unbiased mean
     over model pairs, error as the mean over models), the class-aggregated
